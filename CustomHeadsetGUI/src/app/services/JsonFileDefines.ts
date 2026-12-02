@@ -41,6 +41,9 @@ export type StationaryDimmingConfig = {
   dimSeconds: number,
   brightenSeconds: number
 }
+export type LocalDimmingConfig = {
+  enable: boolean
+}
 export type HiddenAreaMeshConfig = {
   enable: boolean;
   testMode: boolean;
@@ -189,7 +192,8 @@ export type CrystalSuperMicroOLEDConfig = BaseHeadsetConfig & {
 };
 
 export type CrystalLightConfig = BaseHeadsetConfig & {
-  // CrystalLight-specific fields can be added here if needed
+  // Per zone backlight, only implemented for the Crystal Light
+  localDimming: LocalDimmingConfig;
 };
 
 export type CrystalOGConfig = BaseHeadsetConfig & {

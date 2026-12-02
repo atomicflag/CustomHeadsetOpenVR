@@ -3,17 +3,20 @@
 #include "Hooking/Hooking.h"
 #include "../Config/ConfigLoader.h"
 #include "../Helpers/ShaderDecode.h"
+#include "../Helpers/LocalDimmingCapture.h"
 #include <mutex>
 #include <map>
 #include <unordered_map>
 #include <list>
 #include <algorithm>
+#include <cstring>
 #include <vector>
 #include <locale>
 #include <codecvt>
 #include <filesystem>
 #include <fstream>
 #include <thread>
+#include <chrono>
 #include <cstdint>
 #include <cmath>
 #include <cstdio>
@@ -22,6 +25,10 @@
 
 #ifdef _WIN32
 #include "d3d11.h"
+#include "d3d11_1.h"
+#include "d3d11_2.h"
+#include "d3d11_3.h"
+#include "d3d11_4.h"
 #include "d3dcompiler.h"
 #pragma comment(lib, "D3D11.lib")
 #pragma comment(lib, "D3DCompiler.lib")
@@ -50,6 +57,23 @@ _COM_Outptr_opt_  ID3D11PixelShader **ppPixelShader) = 0;
 */
 static Hook<void(*)(ID3D11Device*, const void* pShaderBytecode, SIZE_T BytecodeLength, ID3D11ClassLinkage* pClassLinkage, ID3D11PixelShader** ppPixelShader)> 
 	CreatePixelShaderHook("ID3D11Device::CreatePixelShader");
+
+static int ResolveHookOffset(const char* name, void* object, const void* memberPointerBytes, size_t memberPointerSize, int constantOffset){
+	intptr_t memberPointerValue = 0;
+	if(memberPointerSize == sizeof(intptr_t)){
+		memcpy(&memberPointerValue, memberPointerBytes, sizeof(memberPointerValue));
+	}
+
+	int scanned = memberPointerValue ? vtablehook_find_offset(object, (void*)memberPointerValue, 64) : -1;
+	int resolved = vtablehook_member_slot(memberPointerBytes, memberPointerSize);
+	int offset = scanned >= 0 ? scanned : (resolved >= 0 ? resolved : constantOffset);
+
+	if(offset < 0){
+		LocalDimmingLog("vtablehook %s: nothing resolved an offset, hook not installed", name);
+	}
+
+	return offset;
+}
 
 // holder for bytecode
 struct Bytecode{
@@ -324,47 +348,41 @@ static void DetourCreatePixelShader(ID3D11Device* _this, const void* pShaderByte
 	CreatePixelShaderHook.originalFunc(_this, pShaderBytecode, BytecodeLength, pClassLinkage, ppPixelShader);
 }
 
-/*
-virtual void STDMETHODCALLTYPE CopySubresourceRegion( 
-_In_  ID3D11Resource *pDstResource,
-_In_  UINT DstSubresource,
-_In_  UINT DstX,
-_In_  UINT DstY,
-_In_  UINT DstZ,
-_In_  ID3D11Resource *pSrcResource,
-_In_  UINT SrcSubresource,
-_In_opt_  const D3D11_BOX *pSrcBox) = 0;
-*/
-// typedef void(*CopySubresourceRegionFunction)(ID3D11DeviceContext*, ID3D11Resource* pDstResource, UINT DstSubresource, UINT DstX, UINT DstY, UINT DstZ, ID3D11Resource* pSrcResource, UINT SrcSubresource, const D3D11_BOX* pSrcBox);
-// CopySubresourceRegionFunction originalCopySubresourceRegion = nullptr;
-// static Hook<CopySubresourceRegionFunction> 
-// 	CopySubresourceRegionHook("ID3D11DeviceContext::CopySubresourceRegion");
-// // bool hookFound = false;
-// void DetourCopySubresourceRegion(ID3D11DeviceContext* _this, ID3D11Resource* pDstResource, UINT DstSubresource, UINT DstX, UINT DstY, UINT DstZ, ID3D11Resource* pSrcResource, UINT SrcSubresource, const D3D11_BOX* pSrcBox){
-// 	// hookFound = true;
-// 	DriverLog("DetourCopySubresourceRegion Called");
-// 	DriverLog("CopySubresourceRegion(%p, %u, %u, %u, %u, %p, %u, %p) ptr: %p", pDstResource, DstSubresource, DstX, DstY, DstZ, pSrcResource, SrcSubresource, pSrcBox, originalCopySubresourceRegion);
-// 	D3D11_BOX newSrcBox = {0};
-// 	if(pSrcBox != nullptr){
-// 		DriverLog("Box: %u, %u, %u, %u, %u, %u", pSrcBox->left, pSrcBox->top, pSrcBox->front, pSrcBox->right, pSrcBox->bottom, pSrcBox->back);
-// 		newSrcBox = *pSrcBox;
-// 		// half in size
-// 		if(pSrcBox->right > 1){
-// 			newSrcBox.right = (newSrcBox.right - newSrcBox.left) / 2 + newSrcBox.left;
-// 		}
-// 		if(pSrcBox->bottom > 1){
-// 			newSrcBox.bottom = (newSrcBox.bottom - newSrcBox.top) / 2 + newSrcBox.top;
-// 		}
-// 		pSrcBox = &newSrcBox;
-// 	}
-// 	if(originalCopySubresourceRegion){
-// 		// deep hook of fuction the vtable points to
-// 		originalCopySubresourceRegion(_this, pDstResource, DstSubresource, DstX, DstY, DstZ, pSrcResource, SrcSubresource, pSrcBox);
-// 	}else{
-// 		// vtable hook, unused in actual usage as ID3D11DeviceContext has multiple instances
-// 		CopySubresourceRegionHook.originalFunc(_this, pDstResource, DstSubresource, DstX, DstY, DstZ, pSrcResource, SrcSubresource, pSrcBox);
-// 	}
-// }
+typedef HRESULT(*CreateTexture2DFunction)(ID3D11Device*, const D3D11_TEXTURE2D_DESC* pDesc, const D3D11_SUBRESOURCE_DATA* pInitialData, ID3D11Texture2D** ppTexture2D);
+static Hook<CreateTexture2DFunction>
+	CreateTexture2DHook("ID3D11Device::CreateTexture2D");
+
+template<class FuncType, class MemberPointerType>
+static void InstallLookupHook(Hook<FuncType>& hook, void* object, MemberPointerType memberPointer, FuncType detour){
+	unsigned char memberPointerBytes[sizeof(memberPointer)];
+	memcpy(memberPointerBytes, &memberPointer, sizeof(memberPointerBytes));
+
+	int offset = ResolveHookOffset(hook.name.c_str(), object, memberPointerBytes, sizeof(memberPointerBytes), -1);
+	if(offset < 0){
+		return;
+	}
+
+	hook.CreateHookInObjectVTable(object, offset, detour);
+	IHook::Register(&hook);
+}
+
+static HRESULT DetourCreateTexture2D(ID3D11Device* _this, const D3D11_TEXTURE2D_DESC* pDesc, const D3D11_SUBRESOURCE_DATA* pInitialData, ID3D11Texture2D** ppTexture2D){
+	if(!IsLocalDimmingEnabled()){
+		return CreateTexture2DHook.originalFunc(_this, pDesc, pInitialData, ppTexture2D);
+	}
+
+	bool plausibleDesc = pDesc != nullptr &&
+		LocalDimming::LooksLikeEyeTexture(static_cast<int>(pDesc->Width), static_cast<int>(pDesc->Height),
+			static_cast<int>(pDesc->MipLevels), static_cast<int>(pDesc->Format), static_cast<int>(pDesc->MiscFlags));
+
+	HRESULT hr = CreateTexture2DHook.originalFunc(_this, pDesc, pInitialData, ppTexture2D);
+
+	if(plausibleDesc && ppTexture2D != nullptr && *ppTexture2D != nullptr){
+		LocalDimmingCapture::RecordSharedTextureFromHook(*ppTexture2D);
+	}
+
+	return hr;
+}
 
 std::string ConvertWideToUtf8(const std::wstring& wstr){
 	int count = WideCharToMultiByte(CP_UTF8, 0, wstr.c_str(), (int)wstr.length(), NULL, 0, NULL, NULL);
@@ -1018,30 +1036,19 @@ void ShaderReplacement::Initialize(){
 		DriverLog("ShaderReplacement::Initialize Successfully created D3D11 device and context");
 	}
 	// device->CreatePixelShader
-	CreatePixelShaderHook.CreateHookInObjectVTable(device, 15, &DetourCreatePixelShader);
-	IHook::Register(&CreatePixelShaderHook);
+	auto createPixelShaderPmf = &ID3D11Device::CreatePixelShader;
+	unsigned char createPixelShaderBytes[sizeof(createPixelShaderPmf)];
+	memcpy(createPixelShaderBytes, &createPixelShaderPmf, sizeof(createPixelShaderBytes));
+	int createPixelShaderOffset = ResolveHookOffset("ID3D11Device::CreatePixelShader", device, createPixelShaderBytes, sizeof(createPixelShaderBytes), 15);
+	if(createPixelShaderOffset >= 0){
+		CreatePixelShaderHook.CreateHookInObjectVTable(device, createPixelShaderOffset, &DetourCreatePixelShader);
+		IHook::Register(&CreatePixelShaderHook);
+	}
 	// }
 	
-	// // context->CopySubresourceRegion
-	// CopySubresourceRegionHook.CreateHookInObjectVTable(context, 39 + 7, &DetourCopySubresourceRegion);
-	// IHook::Register(&CopySubresourceRegionHook);
-	// context->CopySubresourceRegion(NULL, NULL, 0, NULL, NULL, 0, NULL, 0); // test hook
-	// // int vtablePosition = 39;
-	// // while(hookFound == false){
-	// // 	CopySubresourceRegionHook.Destroy();
-	// // 	CopySubresourceRegionHook.CreateHookInObjectVTable(context, vtablePosition, &DetourCopySubresourceRegion);
-	// // 	IHook::Register(&CopySubresourceRegionHook);
-	// // 	context->CopySubresourceRegion(NULL, NULL, 0, NULL, NULL, 0, NULL, 0); // test hook
-	// // 	if(hookFound){
-	// // 		DriverLog("ShaderReplacement::Initialize found hook position: %i", vtablePosition);
-	// // 		break;
-	// // 	}
-	// // 	vtablePosition++;
-	// // 	if(vtablePosition > 100){
-	// // 		DriverLog("ShaderReplacement::Initialize failed to find hook position");
-	// // 		break;
-	// // 	}
-	// // }
+	if(IsLocalDimmingEnabled()){
+		InstallLookupHook<CreateTexture2DFunction>(CreateTexture2DHook, device, &ID3D11Device::CreateTexture2D, &DetourCreateTexture2D);
+	}
 	
 	// DriverLog("ShaderReplacement::Initialize CopySubresourceRegion function pointer %p %p", (void (ID3D11DeviceContext::*)())&ID3D11DeviceContext::CopySubresourceRegion, CopySubresourceRegionHook.originalFunc);
 	

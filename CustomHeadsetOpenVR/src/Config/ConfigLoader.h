@@ -131,3 +131,24 @@ inline bool IsCustomShaderEnabled(){
 	}
 	return false;
 }
+
+// the local dimming block for the connected headset, or null when the connected headset has no such block
+inline Config::PimaxHeadsetConfig* LocalDimmingConfigForConnectedHeadset(){
+	if(!Config::IsPimaxHeadset(driverConfigLoader.info.connectedHeadset)){
+		return nullptr;
+	}
+	Config::BaseHeadsetConfig* headset = driverConfig.ConfigFromHeadsetType(driverConfigLoader.info.connectedHeadset);
+	if(headset == nullptr){
+		return nullptr;
+	}
+	return static_cast<Config::PimaxHeadsetConfig*>(headset);
+}
+
+// check if local dimming is enabled for the connected headset
+inline bool IsLocalDimmingEnabled(){
+	Config::PimaxHeadsetConfig* headset = LocalDimmingConfigForConnectedHeadset();
+	if(headset == nullptr){
+		return false;
+	}
+	return headset->localDimming.enable;
+}

@@ -6,6 +6,7 @@
 #include <hidapi/hidapi.h>
 #include <chrono>
 #include <optional>
+#include <map>
 #include <vector>
 #include <shared_mutex>
 #include <thread>

@@ -24,6 +24,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 #pragma once
 
 #include <stdint.h>
+#include <string.h>
 
 #ifdef _WIN32
 #include <Windows.h>
@@ -87,4 +88,91 @@ inline void* vtablehook_hook(void* instance, void* hook, int offset) {
 	vtablehook_protect((void*)entry, original_protection);
 
 	return (void*)original;
+}
+
+/*
+ * instance: pointer to an instance of a class
+ * offset: the vtable entry to read
+ * return: the entry, or nullptr when the object has no vtable
+ */
+inline void* vtablehook_entry(void* instance, int offset) {
+	if(!instance){
+		return nullptr;
+	}
+	intptr_t vtable = *((intptr_t*)instance);
+	if(!vtable){
+		return nullptr;
+	}
+	return (void*)*((intptr_t*)(vtable + sizeof(intptr_t) * offset));
+}
+
+/*
+ * instance: pointer to an instance of a class
+ * return: the array that instance dispatches through, or nullptr when the object has no vtable
+ */
+inline void* vtablehook_array(const void* instance){
+	if(!instance){
+		return nullptr;
+	}
+	return (void*)*((const intptr_t*)instance);
+}
+
+/*
+ * instance: pointer to an instance of a class
+ * expected: a plain function pointer, since a pointer to a member function is not an address
+ * limit: how many entries to scan
+ * return: the vtable offset holding expected, or -1 when nothing matches
+ */
+inline int vtablehook_find_offset(void* instance, void* expected, int limit) {
+	if(!instance || !expected){
+		return -1;
+	}
+	for(int offset = 0; offset < limit; offset++){
+		if(vtablehook_entry(instance, offset) == expected){
+			return offset;
+		}
+	}
+	return -1;
+}
+
+/*
+ * memberPointer: the bytes of a pointer to a member function
+ * size: the size of those bytes
+ * return: the vtable offset a call through that member pointer dispatches through, or -1 when the bytes are not the shape this expects
+ */
+inline int vtablehook_member_slot(const void* memberPointer, size_t size) {
+	if(!memberPointer || size != sizeof(intptr_t)){
+		return -1;
+	}
+	intptr_t value;
+	memcpy(&value, memberPointer, sizeof(value));
+	if(!value){
+		return -1;
+	}
+
+#ifdef _MSC_VER
+	// MSVC x64 stores the address of the dispatch thunk, and disp / 8 of it is the slot.
+	const unsigned char* code = (const unsigned char*)value;
+	if(code[0] != 0x48 || code[1] != 0x8b || code[2] != 0x01 || code[3] != 0xff){
+		return -1;
+	}
+	if(code[4] == 0x60){
+		return (int)code[5] / (int)sizeof(intptr_t);
+	}
+	if(code[4] == 0x90 || code[4] == 0xa0){
+		int32_t displacement = 0;
+		memcpy(&displacement, code + 5, sizeof(displacement));
+		if(displacement < 0){
+			return -1;
+		}
+		return (int)(displacement / (int32_t)sizeof(intptr_t));
+	}
+	return -1;
+#else
+	// The Itanium ABI stores the slot plus one for a virtual member pointer.
+	if(value <= 0){
+		return -1;
+	}
+	return (int)((value - 1) / (intptr_t)sizeof(intptr_t));
+#endif
 }

@@ -58,6 +58,6 @@ private:
 	};
 	// events that are waiting for a context to be found
 	std::map<uint32_t, std::vector<QueuedEvent>> queuedEvents = {};
-	bool customShaderEnabled = false;
+	bool compositorPluginInjected = false;
 	double lastHeadsetProvideTime = 0;
 };

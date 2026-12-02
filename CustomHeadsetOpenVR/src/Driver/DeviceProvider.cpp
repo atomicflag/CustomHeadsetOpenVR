@@ -234,7 +234,7 @@ void CustomHeadsetDeviceProvider::RunFrame(){
 				driverConfigLoader.WriteInfo();
 			}
 		}
-		if(vrevent.eventType == vr::VREvent_ProcessConnected && customShaderEnabled){
+		if(vrevent.eventType == vr::VREvent_ProcessConnected && compositorPluginInjected){
 			// check new processes and inject if they are the compositor
 			InjectCompositorPlugin(vrevent.data.process.pid);
 		}
@@ -247,10 +247,10 @@ void CustomHeadsetDeviceProvider::RunFrame(){
 			shim->RunFrame();
 		}
 	}
-	if(!customShaderEnabled && IsCustomShaderEnabled()){
+	if(!compositorPluginInjected && LocalDimming::ShouldInjectCompositorPlugin(IsCustomShaderEnabled(), IsLocalDimmingEnabled())){
 		// try to inject when it is first enabled
 		InjectCompositorPlugin();
-		customShaderEnabled = true;
+		compositorPluginInjected = true;
 	}
 	eyeTrackingOutput.RunFrame();
 	

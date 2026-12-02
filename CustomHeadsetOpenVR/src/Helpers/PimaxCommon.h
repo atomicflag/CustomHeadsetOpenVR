@@ -2,9 +2,11 @@
 #include "../Config/Config.h"
 
 #include <atomic>
+#include <memory>
 #include <string>
 #include <thread>
 #include <shared_mutex>
+#include <vector>
 
 #ifdef PVR_EXISTS
 	#include <PVR.h>

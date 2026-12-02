@@ -210,6 +210,10 @@ void parseBaseHeadsetConfig(json headsetData, Config::BaseHeadsetConfig& headset
 		if(headsetData["pimaxLegacyHandTrackingInput"].is_boolean()){
 			pimaxConfig->pimaxLegacyHandTrackingInput = headsetData["pimaxLegacyHandTrackingInput"].get<bool>();
 		}
+		if(json& localDimmingJson = headsetData["localDimming"]; localDimmingJson.is_object()){
+			auto& newLocalDimming = pimaxConfig->localDimming;
+			if(localDimmingJson["enable"].is_boolean()){ newLocalDimming.enable = localDimmingJson["enable"].get<bool>(); }
+		}
 	}
 }
 
@@ -670,6 +674,7 @@ ordered_json baseHeadsetInfo(Config::BaseHeadsetConfig& headsetConfig){
 		result["forcePimaxPassthrough"] = pimaxConfig->forcePimaxPassthrough;
 		result["enablePimaxHandTracking"] = pimaxConfig->enablePimaxHandTracking;
 		result["pimaxLegacyHandTrackingInput"] = pimaxConfig->pimaxLegacyHandTrackingInput;
+		result["localDimming"] = { {"enable", pimaxConfig->localDimming.enable} };
 	}
 	return result;
 }

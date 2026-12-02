@@ -6,6 +6,16 @@
 #include "./vtablehook.h"
 #include <map>
 #include <string>
+#include <vector>
+
+// one vtable entry the detour is installed at, and the interface version it belongs to
+struct VtableHookEntry{
+	int version = 0;
+	void* object = nullptr;
+	void* array = nullptr;
+	int offset = -1;
+	void* original = nullptr;
+};
 
 
 class IHook
@@ -33,6 +43,7 @@ public:
 	FuncType originalFunc = nullptr;
 	int originalVTableOffset = -1;
 	void* originalObject = nullptr;
+	std::vector<VtableHookEntry> entries;
 	Hook(const std::string &name) : IHook(name) { }
 
 	bool CreateHookInObjectVTable(void *object, int vtableOffset, FuncType detourFunction)
@@ -69,10 +80,48 @@ public:
 		originalFunc = (FuncType)vtablehook_hook(object, (void*)detourFunction, vtableOffset);
 		originalObject = object;
 		originalVTableOffset = vtableOffset;
+		if(originalFunc){
+			entries.push_back({0, object, vtablehook_array(object), vtableOffset, originalFunc});
+		}
 		
 		DriverLog("Enabled hook for %s", name.c_str());
 		enabled = true;
 		return true;
+	}
+
+	bool AddVersionEntry(int version, void* object, int vtableOffset, FuncType detourFunction)
+	{
+		void* original = vtablehook_hook(object, (void*)detourFunction, vtableOffset);
+		if(!original){
+			return false;
+		}
+		entries.push_back({version, object, vtablehook_array(object), vtableOffset, original});
+		enabled = true;
+		return true;
+	}
+
+	int VersionOfArray(const void* instance) const
+	{
+		void* array = vtablehook_array(instance);
+		if(!array){
+			return -1;
+		}
+		for(const auto& entry : entries){
+			if(entry.array == array){
+				return entry.version;
+			}
+		}
+		return -1;
+	}
+
+	const VtableHookEntry* EntryForVersion(int version) const
+	{
+		for(const auto& entry : entries){
+			if(entry.version == version){
+				return &entry;
+			}
+		}
+		return nullptr;
 	}
 
 	void Destroy()
@@ -80,10 +129,14 @@ public:
 		if (enabled)
 		{
 			// MH_RemoveHook(targetFunc);
-			if(originalFunc){
+			if(entries.empty() && originalFunc){
 				vtablehook_hook(originalObject, (void*)originalFunc, originalVTableOffset);
-				originalFunc = nullptr;
 			}
+			for(const auto& entry : entries){
+				vtablehook_hook(entry.object, entry.original, entry.offset);
+			}
+			entries.clear();
+			originalFunc = nullptr;
 			enabled = false;
 		}
 	}

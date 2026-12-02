@@ -2,11 +2,14 @@
 #include "ShaderReplacement.h"
 #include "DriverLog.h"
 #include "../Config/ConfigLoader.h"
+#include "../Helpers/PimaxLocalDimming.h"
+#include <memory>
 #include <mutex>
 
 bool initialized = false;
 std::mutex initMutex;
 ShaderReplacement shaderReplacement;
+std::unique_ptr<PimaxLocalDimming> localDimming;
 
 // initialize the shader replacement
 void Initialize(){
@@ -23,6 +26,15 @@ void Initialize(){
 	
 	// beware this blocks for a while to ensure shaders get reloaded
 	shaderReplacement.Initialize();
+
+	if(IsLocalDimmingEnabled()){
+		Config::PimaxHeadsetConfig* headset = LocalDimmingConfigForConnectedHeadset();
+		if(headset == nullptr){
+			return;
+		}
+		localDimming = std::make_unique<PimaxLocalDimming>(headset->localDimming);
+		localDimming->Start();
+	}
 }
 
 vr::EVRInitError CompositorPlugin::Init(vr::IVRDriverContext* pDriverContext){
